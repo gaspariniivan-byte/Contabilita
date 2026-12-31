@@ -26,32 +26,114 @@ function renderMedical(){const y=$('#medYear').value,a=expenses(selected(y,'')).
 function renderStats(){const bank=tx.filter(x=>x.source==='Banca').length,ocr=tx.filter(x=>x.source==='OCR').length;$('#dbStats').innerHTML=`<p><b>${tx.length}</b> movimenti · <b>${years().length}</b> anni · <b>${Object.keys(aliases).length}</b> associazioni esercenti · <b>${bank}</b> importati da banca · <b>${ocr}</b> da OCR.</p>`}
 function renderAll(){renderHome();renderTransactions();renderAnalysis();renderMedical();renderStats()}
 let ocrReferenceTotal=null;
+let editInitial=null;
+const editFields=['date','kind','category','splitCash','splitAccount','description','note','merchantRaw','merchant','diesel','petrol'];
 function cents(v){return Math.round(Number(v||0)*100)}
-function updateSplitTotal(){const t=cents($('#splitCash').value)+cents($('#splitAccount').value);$('#splitTotal').textContent='Totale: '+euro(t/100);$('#ocrCompare').hidden=ocrReferenceTotal===null;if(ocrReferenceTotal!==null){$('#ocrReference').textContent='Totale OCR proposto: '+euro(ocrReferenceTotal/100);const d=t-ocrReferenceTotal;$('#ocrDifference').textContent=d===0?'Importi corrispondenti':'Differenza rispetto all’OCR: '+euro(d/100);}}
-function resetForm(){ocrReferenceTotal=null;sessionStorage.removeItem('pendingBank');$('#txForm').reset();$('#splitCash').value='';$('#splitAccount').value='';updateSplitTotal();$('#editId').value='';$('#formTitle').textContent='Nuovo movimento';$('#saveBtn').textContent='Registra';$('#cancelEdit').hidden=true;$('#date').value=localDate();$('#rememberAlias').checked=true;$('#note').value=''}
-window.editTx=id=>{const x=tx.find(t=>t.id===id);if(!x)return;$('#editId').value=id;$('#date').value=x.date;$('#kind').value=amount(x)<0?'expense':'income';$('#category').value=x.category;ocrReferenceTotal=null;sessionStorage.removeItem('pendingBank');$('#splitCash').value=x.cash==null?'':Math.abs(Number(x.cash));$('#splitAccount').value=x.account==null?'':Math.abs(Number(x.account));updateSplitTotal();$('#description').value=x.description||'';$('#note').value=x.note||'';$('#merchantRaw').value=x.merchantRaw||x.merchant||'';$('#merchant').value=x.merchant||'';$('#diesel').value=x.diesel??'';$('#petrol').value=x.petrol??'';$('#formTitle').textContent='Modifica movimento';$('#saveBtn').textContent='Salva modifiche';$('#cancelEdit').hidden=false;navTo('add')}
+function formValues(){return Object.fromEntries(editFields.map(id=>[id,$('#'+id).value]))}
+function syncAmountControls(){
+ const transfer=$('#kind').value==='transfer';
+ for(const id of ['splitCash','splitAccount']){
+  const el=$('#'+id);
+  if(transfer){el.removeAttribute('min');el.inputMode='text';}
+  else {el.min='0';el.inputMode='decimal';}
+  el.step='any';
+ }
+ $('#transferHelp').hidden=!transfer;
+}
+function updateSplitTotal(){
+ const transfer=$('#kind').value==='transfer';
+ const c=Number($('#splitCash').value||0),a=Number($('#splitAccount').value||0);
+ const total=c+a;
+ const t=cents(total);
+ $('#splitTotal').textContent=(transfer?'Saldo netto: ':'Totale: ')+euro(total);
+ $('#ocrCompare').hidden=ocrReferenceTotal===null;
+ if(ocrReferenceTotal!==null){
+  $('#ocrReference').textContent='Totale OCR proposto: '+euro(ocrReferenceTotal/100);
+  const d=t-ocrReferenceTotal;
+  $('#ocrDifference').textContent=d===0?'Importi corrispondenti':'Differenza rispetto all’OCR: '+euro(d/100);
+ }
+}
+function resetForm(){
+ editInitial=null;ocrReferenceTotal=null;sessionStorage.removeItem('pendingBank');
+ $('#txForm').reset();$('#splitCash').value='';$('#splitAccount').value='';
+ $('#editId').value='';$('#formTitle').textContent='Nuovo movimento';$('#saveBtn').textContent='Registra';
+ $('#cancelEdit').hidden=true;$('#date').required=true;$('#date').value=localDate();$('#legacyDate').hidden=true;
+ $('#rememberAlias').checked=true;$('#note').value='';
+ syncAmountControls();updateSplitTotal();
+}
+window.editTx=id=>{
+ const x=tx.find(t=>t.id===id);if(!x)return;
+ resetForm();
+ const c=Number(x.cash||0),a=Number(x.account||0);
+ const transfer=(c<0&&a>0)||(c>0&&a<0);
+ $('#editId').value=id;$('#date').value=x.date;
+ if(!$('#date').value){
+  $('#date').required=false;$('#legacyDate').hidden=false;
+  $('#legacyDate').textContent='Data storica non completa: '+String(x.date||'')+'. Lascia vuoto per conservarla oppure inserisci una data corretta.';
+ }
+ $('#kind').value=transfer?'transfer':amount(x)<0?'expense':'income';
+ $('#category').value=x.category;
+ syncAmountControls();
+ $('#splitCash').value=x.cash==null?'':transfer?c:Math.abs(c);
+ $('#splitAccount').value=x.account==null?'':transfer?a:Math.abs(a);
+ $('#description').value=x.description||'';$('#note').value=x.note||'';
+ $('#merchantRaw').value=x.merchantRaw||x.merchant||'';$('#merchant').value=x.merchant||'';
+ $('#diesel').value=x.diesel??'';$('#petrol').value=x.petrol??'';
+ $('#rememberAlias').checked=false;
+ editInitial=formValues();
+ updateSplitTotal();
+ $('#formTitle').textContent='Modifica movimento';$('#saveBtn').textContent='Salva modifiche';
+ $('#cancelEdit').hidden=false;navTo('add');
+};
 window.deleteTx=id=>{const x=tx.find(t=>t.id===id);if(!x)return;if(confirm(`Eliminare il movimento ${x.date} · ${x.description||x.category} · ${euro(amount(x))}?`)){tx=tx.filter(t=>t.id!==id);persist();setupSelects();renderAll()}}
 function rememberAlias(raw,display){if(raw&&display&&norm(raw)!==norm(display))aliases[norm(raw)]={display,raw}}
 function applyAlias(raw){return aliases[norm(raw)]?.display||raw}
 function submitForm(e){
  e.preventDefault();
  const id=$('#editId').value||crypto.randomUUID(),old=tx.find(x=>x.id===id);
- const sign=$('#kind').value==='expense'?-1:1;
- const c=Number($('#splitCash').value||0),a=Number($('#splitAccount').value||0);
- if(!Number.isFinite(c)||!Number.isFinite(a)||c<0||a<0||cents(c)+cents(a)<=0){alert('Inserisci almeno un importo positivo valido.');return}
- if(ocrReferenceTotal!==null&&cents(c)+cents(a)!==ocrReferenceTotal&&!confirm('Il totale differisce da quello OCR. Confermare gli importi inseriti?'))return;
- const cash=cents(c)?sign*cents(c)/100:null,account=cents(a)?sign*cents(a)/100:null;
- // Manteniamo anche i campi aggiuntivi eventualmente presenti nel record originale.
- const rec={...(old||{}),id,date:$('#date').value,category:$('#category').value,cash,account,
-  description:$('#description').value.trim(),note:$('#note').value.trim(),
-  merchantRaw:$('#merchantRaw').value.trim(),merchant:$('#merchant').value.trim(),
-  diesel:$('#diesel').value?+$('#diesel').value:null,petrol:$('#petrol').value?+$('#petrol').value:null,
-  source:old?.source||'App',bankRef:old?.bankRef??null};
- const pending=sessionStorage.getItem('pendingBank');if(pending){const r=JSON.parse(pending);if(bankState(r).status!=='new'||old||account===null||cents(account)!==cents(r.amount)||cash!==null){alert('Importazione non consentita: operazione già gestita, ambigua o importo bancario modificato.');return}rec.source='Banca';rec.bankRef=bankReference(r);rec.reconciled=true;}
- if(old?.bankRef&&(cents(account)!==cents(old.account)||rec.date!==old.date)){alert('Movimento collegato alla banca: data e quota bancaria non possono essere modificate.');return}
+ const values=formValues(),kind=values.kind,transfer=kind==='transfer';
+ const changed=id=>!old||!editInitial||values[id]!==editInitial[id];
+ const kindChanged=changed('kind');
+ const sign=kind==='expense'?-1:1;
+ const c=Number(values.splitCash||0),a=Number(values.splitAccount||0);
+ if(!Number.isFinite(c)||!Number.isFinite(a)||(!transfer&&(c<0||a<0))){
+  alert('Inserisci importi validi. Usa Trasferimento / rettifica per segni indipendenti.');return;
+ }
+ const cashChanged=kindChanged||changed('splitCash'),accountChanged=kindChanged||changed('splitAccount');
+ // Evita arrotondamenti silenziosi: i valori storici invariati mantengono precisione, segno e null/zero.
+ const precise=v=>Math.abs(v*100-Math.round(v*100))<1e-7;
+ if((cashChanged&&!precise(c))||(accountChanged&&!precise(a))){
+  alert('Per gli importi nuovi o modificati usa al massimo due decimali. Gli importi storici invariati sono conservati esattamente.');return;
+ }
+ const signed=v=>v===0?null:(transfer?1:sign)*cents(v)/100;
+ const cash=old&&!cashChanged?old.cash:signed(c);
+ const account=old&&!accountChanged?old.account:signed(a);
+ if((cashChanged||accountChanged)&&!Number(cash||0)&&!Number(account||0)){
+  alert('Inserisci almeno un importo diverso da zero.');return;
+ }
+ const total=cents(c+a);
+ if(ocrReferenceTotal!==null&&total!==ocrReferenceTotal&&!confirm('Il totale differisce da quello OCR. Confermare gli importi inseriti?'))return;
+ // Per un movimento già esistente cambiamo esclusivamente i campi realmente modificati.
+ const rec=old?{...old}:{id,source:'App',bankRef:null};
+ const fields=['date','category','description','note','merchantRaw','merchant','diesel','petrol'];
+ for(const key of fields){
+  if(changed(key))rec[key]=['diesel','petrol'].includes(key)?(values[key]!==''?Number(values[key]):null):values[key].trim();
+ }
+ if(cashChanged)rec.cash=cash;
+ if(accountChanged)rec.account=account;
+ if(!rec.date&&!old){alert('Inserisci la data del movimento.');return;}
+ const pending=sessionStorage.getItem('pendingBank');
+ if(pending){
+  const r=JSON.parse(pending);
+  if(bankState(r).status!=='new'||old||account===null||cents(account)!==cents(r.amount)||cash!==null){alert('Importazione non consentita: operazione già gestita, ambigua o importo bancario modificato.');return}
+  rec.source='Banca';rec.bankRef=bankReference(r);rec.reconciled=true;
+ }
+ if(old?.bankRef&&(rec.account!==old.account||rec.date!==old.date)){
+  alert('Movimento collegato alla banca: data e quota bancaria non possono essere modificate.');return;
+ }
  if($('#rememberAlias').checked)rememberAlias(rec.merchantRaw,rec.merchant);
  if(old)tx=tx.map(x=>x.id===id?rec:x);else tx.push(rec);
- persist();setupSelects();resetForm();renderAll();toast('Movimento salvato sul dispositivo');renderBank();navTo('transactions')
+ persist();setupSelects();resetForm();renderAll();toast('Movimento salvato sul dispositivo');renderBank();navTo('transactions');
 }
 function csvDownload(rows,name){const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(';')).join('\n');const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 function parseOCR(t){
@@ -96,7 +178,7 @@ function csvMoney(v){return v==null?'':Number(v).toFixed(2).replace('.',',')}
 function exportAllCsv(){csvDownload([['DATA','CATEGORIA','CONTANTI','CONTO','TOTALE','DESCRIZIONE','RAGIONE_SOCIALE_ORIGINALE','ESERCENTE','DIESEL','BENZINA','FONTE','RICONCILIATO','NOTE'],...[...tx].sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[x.date,x.category,csvMoney(x.cash),csvMoney(x.account),csvMoney(amount(x)),x.description,x.merchantRaw||'',x.merchant||'',csvMoney(x.diesel),csvMoney(x.petrol),x.source||'',x.reconciled?'SI':'NO',x.note||''])],`contabilita_${localDate()}.csv`)}
 function exportJson(){const data={version:2,exportedAt:new Date().toISOString(),transactions:tx,aliases,categories:cats};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=`contabilita_backup_${localDate()}.json`;a.click();URL.revokeObjectURL(u)}
 function setup(){setupSelects();if(!$('#homeMonth').dataset.ready){['homeMonth','anMonth'].forEach(id=>{for(let i=0;i<12;i++)$('#'+id).insertAdjacentHTML('beforeend',`<option value="${String(i+1).padStart(2,'0')}">${months[i]}</option>`);$('#'+id).dataset.ready='1'})}resetForm();renderAll()}
-$$('nav button').forEach(b=>b.onclick=()=>navTo(b.dataset.view));['homeYear','homeMonth','txYear','txCategory','anYear','anMonth','medYear'].forEach(id=>$('#'+id).onchange=renderAll);$('#search').oninput=renderTransactions;$('#txForm').onsubmit=submitForm;$('#cancelEdit').onclick=()=>resetForm();$('#splitCash').oninput=updateSplitTotal;$('#splitAccount').oninput=updateSplitTotal;$('#merchantRaw').onblur=()=>{if(!$('#merchant').value.trim())$('#merchant').value=applyAlias($('#merchantRaw').value.trim())};$('#ocrMerchantRaw').onblur=()=>{$('#ocrMerchant').value=applyAlias($('#ocrMerchantRaw').value.trim())};
+$$('nav button').forEach(b=>b.onclick=()=>navTo(b.dataset.view));['homeYear','homeMonth','txYear','txCategory','anYear','anMonth','medYear'].forEach(id=>$('#'+id).onchange=renderAll);$('#search').oninput=renderTransactions;$('#txForm').onsubmit=submitForm;$('#cancelEdit').onclick=()=>resetForm();$('#kind').onchange=()=>{syncAmountControls();updateSplitTotal()};$('#splitCash').oninput=updateSplitTotal;$('#splitAccount').oninput=updateSplitTotal;$('#merchantRaw').onblur=()=>{if(!$('#merchant').value.trim())$('#merchant').value=applyAlias($('#merchantRaw').value.trim())};$('#ocrMerchantRaw').onblur=()=>{$('#ocrMerchant').value=applyAlias($('#ocrMerchantRaw').value.trim())};
 $('#exportMedical').onclick=()=>{let a=expenses(selected($('#medYear').value,'')).filter(x=>norm(x.category)==='mediche');csvDownload([['DATA','GENERE','CASH','CONTO C.','MERCEOLOGICO','RAGIONE SOCIALE','ESERCENTE'],...a.map(x=>[x.date,x.category,x.cash??'',x.account??'',x.description,x.merchantRaw||'',x.merchant||''])],`spese_mediche_${$('#medYear').value}.csv`)};
 let imgFile=null,previewUrl=null,cropImage=null,previewCanvas=null;
 // Normalized corner order: TL, TR, BR, BL. All values are in [0,1].
